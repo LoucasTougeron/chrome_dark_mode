@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Noctis</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="moon" aria-hidden="true"></span>
+      <div>
+        <h1>Noctis</h1>
+        <p id="themeName"></p>
+      </div>
+    </div>
+    <label class="switch" title="Activer / désactiver partout (Alt+Maj+D)">
+      <input type="checkbox" id="enabled">
+      <span></span>
+    </label>
+  </header>
+
+  <section class="site" id="site">
+    <div class="site-info">
+      <span class="label">Ce site</span>
+      <strong id="host"></strong>
+    </div>
+    <label class="switch small" title="Activer sur ce site">
+      <input type="checkbox" id="siteEnabled">
+      <span></span>
+    </label>
+  </section>
+
+  <nav id="cats"></nav>
+
+  <main id="grid"></main>
+
+  <section class="sliders">
+    <label>
+      <span>Luminosité</span>
+      <input type="range" id="brightness" min="50" max="130">
+      <output></output>
+    </label>
+    <label>
+      <span>Contraste</span>
+      <input type="range" id="contrast" min="60" max="140">
+      <output></output>
+    </label>
+    <label>
+      <span>Chaleur</span>
+      <input type="range" id="warmth" min="0" max="60">
+      <output></output>
+    </label>
+  </section>
+
+  <footer>
+    <button id="random" class="ghost">🎲 Surprends-moi</button>
+    <button id="reset" class="ghost">Réinitialiser</button>
+  </footer>
+
+  <script src="themes.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
