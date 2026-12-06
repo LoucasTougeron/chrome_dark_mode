@@ -66,6 +66,8 @@
     P = {
       dark: B.L < F.L,
       Lb: n(Lb), Lf: n(Lf), Ln: n(Ln),
+      // Limite que le texte ne franchit jamais, à bonne distance des fonds.
+      tEdge: n(B.L < F.L ? Math.min(Lf, Lb + 0.45) : Math.max(Lf, Lb - 0.45)),
       ba: n(B.a + 0.012 * warm), bb: n(B.b + 0.05 * warm),
       fa: n(F.a + 0.01 * warm), fb: n(F.b + 0.04 * warm),
       la: n(N.a + 0.012 * warm), lb: n(N.b + 0.05 * warm),
@@ -83,15 +85,21 @@
   function wrap(role, color) {
     const src = P.mono ? `oklch(from ${color} l c ${P.hue})` : color;
     if (role === 'b') {
-      const L = P.dark
-        ? `calc(${P.Lb} + min(l*.45,(1 - l)*.9))`
-        : `calc(${P.Lb} - min((1 - l)*.45,l*.9))`;
+      // Fonds opaques : les clairs et les sombres rejoignent le fond du thème, les
+      // couleurs vives gardent leur teinte mais restent du côté du fond, pour que le
+      // texte (qui part du côté opposé) soit toujours lisible dessus.
+      // Fonds très transparents (voiles de survol, pastilles) : ils prennent la couleur
+      // du texte, sinon ils disparaîtraient sur le nouveau fond.
+      const tent = P.dark ? 'min(l*.4,(1 - l)*.8)' : 'min((1 - l)*.25,l*.5)';
+      const sign = P.dark ? '+' : '-';
+      const veil = 'clamp(0,(.35 - alpha)*4,1)';
+      const L = `calc(${P.Lb} ${sign} ${tent} + ${veil}*(${n(P.Lf - P.Lb)} ${P.dark ? '-' : '+'} ${tent}))`;
       return `oklab(from ${src} ${L} calc(a*.85 + ${P.ba}) calc(b*.85 + ${P.bb}))`;
     }
     if (role === 't') {
       const L = P.dark
-        ? `calc(min(max(l,${P.Lf} - l*.5),${n(clamp(P.Lf + 0.05))}))`
-        : `calc(max(min(l,${P.Lf} + (1 - l)*.5),${n(clamp(P.Lf - 0.05))}))`;
+        ? `calc(min(max(l,${P.Lf} - l*.4,${P.tEdge}),${n(clamp(P.Lf + 0.05))}))`
+        : `calc(max(min(l,${P.Lf} + (1 - l)*.25,${P.tEdge}),${n(clamp(P.Lf - 0.05))}))`;
       return `oklab(from ${src} ${L} calc(a*.9 + ${P.fa}) calc(b*.9 + ${P.fb}))`;
     }
     const L = P.dark
@@ -396,6 +404,11 @@
     return out;
   }
 
+  // Les contrôles des lecteurs vidéo sont dessinés par-dessus l'image : on n'y touche pas.
+  const PLAYER_RE = /\.(ytp-|html5-video-player|html5-main-video|vjs-|video-js|jw-|jwplayer|plyr|shaka-|dplayer|mejs)/;
+
+  const PLAYER_SELECTOR = '.html5-video-player,.video-js,.jwplayer,.plyr,.shaka-video-container';
+
   const NestedDeclarations = typeof CSSNestedDeclarations === 'function' ? CSSNestedDeclarations : null;
   const group = (prelude, inner) => (inner ? `${prelude}{${inner}}` : '');
 
@@ -407,6 +420,7 @@
 
   function buildRule(rule, ctx) {
     if (rule instanceof CSSStyleRule) {
+      if (PLAYER_RE.test(rule.selectorText)) return '';
       ctx.lostBackground = false;
       let declarations = twinDeclarations(rule.style, ctx.base, false, ctx);
       if (ctx.lostBackground) declarations = computedBackground(rule.selectorText, ctx) + declarations;
@@ -517,7 +531,8 @@
     const { bg, fg, line, accent } = P;
     const surface = `color-mix(in oklab, ${bg} 90%, ${fg})`;
     const raised = `color-mix(in oklab, ${bg} 84%, ${fg})`;
-    const notColor = ':not([V="none" i],[V^="url" i],[V="currentcolor" i],[V="transparent" i],[V="inherit" i])';
+    const notColor = ':not([V="none" i],[V^="url" i],[V="currentcolor" i],[V="transparent" i],[V="inherit" i])' +
+      `:not(:is(${PLAYER_SELECTOR}) *)`;
     const attr = (name, role) => wrap(role, `attr(${name} type(<color>))`);
     baseSheet.replaceSync(
       `:root{color-scheme:${P.dark ? 'dark' : 'light'}!important;accent-color:${accent};` +
@@ -576,7 +591,7 @@
       try { template = twinDeclarations(el.style, doc.baseURI, true); } catch { /* ignoré */ }
     }
     if (!state) {
-      state = { id: -1, text };
+      state = { id: -1, text, changes: 0 };
       inlineState.set(el, state);
     }
     state.text = text;
@@ -587,6 +602,8 @@
       el.setAttribute('data-noctis', state.id);
     } else {
       if (inlineTemplates[state.id] === template) return;
+      // Un style réécrit en boucle (animation par script) : on arrête de le suivre.
+      if (++state.changes > 40) return;
       inlineTemplates[state.id] = template;
     }
     setInlineRule(state.id);
@@ -605,8 +622,135 @@
     );
   }
 
+  // ---------- garde-fou : texte lisible sur les boutons ----------
+  // Après application du thème, on mesure le contraste réel de chaque bouton ; s'il est
+  // trop faible (fond en image, règle illisible, cas imprévu), on force la couleur du texte.
+
+  const FIX = 'data-noctis-fix';
+  const GUARD_SELECTOR =
+    'button,[role="button"],[role="tab"],[role="menuitem"],summary,' +
+    'input[type="submit"],input[type="button"],input[type="reset"],' +
+    'a[class*="btn" i],a[class*="button" i],span[class*="btn" i],label[class*="btn" i]';
+  const FIRST_COLOR = /(rgba?\([^)]+\)|oklab\([^)]+\)|oklch\([^)]+\)|color\([^)]+\)|#[0-9a-f]{3,8})/i;
+  let guardSheet = null;
+  let guardSeen = new WeakSet();
+  let guardTimer = 0;
+  let probe = null;
+  const probeCache = new Map();
+
+  // Lit n'importe quelle couleur CSS calculée : { y: luminance, a: opacité }.
+  function measure(color) {
+    let hit = probeCache.get(color);
+    if (hit) return hit;
+    if (!probe) {
+      const canvas = doc.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      probe = canvas.getContext('2d', { willReadFrequently: true });
+    }
+    probe.clearRect(0, 0, 1, 1);
+    probe.fillStyle = '#000';
+    probe.fillStyle = color;
+    probe.fillRect(0, 0, 1, 1);
+    const d = probe.getImageData(0, 0, 1, 1).data;
+    const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    hit = { y: 0.2126 * lin(d[0]) + 0.7152 * lin(d[1]) + 0.0722 * lin(d[2]), a: d[3] / 255 };
+    if (probeCache.size > 3000) probeCache.clear();
+    probeCache.set(color, hit);
+    return hit;
+  }
+
+  // Fond réellement visible derrière un élément ; null si c'est une image.
+  function backdropOf(el) {
+    for (let node = el; node && node.nodeType === 1;) {
+      const computed = getComputedStyle(node);
+      const image = computed.backgroundImage;
+      if (image && image !== 'none') {
+        if (image.includes('url(')) return null;
+        const first = FIRST_COLOR.exec(image);
+        const color = first && measure(first[1]);
+        if (color && color.a > 0.5) return color;
+      }
+      const color = measure(computed.backgroundColor);
+      if (color.a > 0.5) return color;
+      const parent = node.parentElement;
+      node = parent || (node.getRootNode && node.getRootNode().host) || null;
+    }
+    return null;
+  }
+
+  function fixText(el) {
+    if (el.hasAttribute(FIX)) el.removeAttribute(FIX);
+    const text = measure(getComputedStyle(el).color);
+    if (text.a < 0.3) return;
+    const back = backdropOf(el);
+    if (!back) return;
+    const ratio = (Math.max(text.y, back.y) + 0.05) / (Math.min(text.y, back.y) + 0.05);
+    if (ratio < 2.8) el.setAttribute(FIX, back.y > 0.22 ? 'd' : 'l');
+  }
+
+  function hasOwnText(el) {
+    for (let node = el.firstChild; node; node = node.nextSibling) {
+      if (node.nodeType === 3 && node.nodeValue.trim()) return true;
+    }
+    return false;
+  }
+
+  function guard(el) {
+    if (!running || !el.isConnected) return;
+    try {
+      if (el.closest(PLAYER_SELECTOR)) return;
+      fixText(el);
+      let count = 0;
+      for (const child of el.querySelectorAll('*')) {
+        if (++count > 12) break;
+        if (hasOwnText(child)) fixText(child);
+      }
+    } catch { /* ignoré */ }
+  }
+
+  function guardPass() {
+    if (!running || cloakOn) return;
+    let done = 0;
+    let more = false;
+    for (const el of doc.querySelectorAll(GUARD_SELECTOR)) {
+      if (guardSeen.has(el)) continue;
+      if (done >= 250) { more = true; break; }
+      guardSeen.add(el);
+      guard(el);
+      done++;
+    }
+    if (more) scheduleGuard(300);
+  }
+
+  function scheduleGuard(delay) {
+    clearTimeout(guardTimer);
+    guardTimer = setTimeout(guardPass, delay);
+  }
+
+  // Au survol ou au focus, le bouton change de couleurs : on revérifie.
+  function onInteract(event) {
+    const target = event.target;
+    const el = target && target.closest ? target.closest(GUARD_SELECTOR) : null;
+    if (event.type === 'click') {
+      setTimeout(() => { guardSeen = new WeakSet(); scheduleGuard(0); }, 200);
+    }
+    if (!el) return;
+    setTimeout(() => guard(el), 60);
+    setTimeout(() => guard(el), 400);
+  }
+
+  function renderGuard() {
+    const light = P.dark ? P.fg : P.bg;
+    const dark = P.dark ? P.bg : P.fg;
+    guardSheet.replaceSync(
+      `[${FIX}="l"]{color:${light}!important}[${FIX}="d"]{color:${dark}!important}`
+    );
+    guardSeen = new WeakSet();
+  }
+
   // ---------- synchronisation ----------
 
+  const INTERACTIONS = ['pointerover', 'pointerout', 'focusin', 'focusout', 'click'];
   let running = false;
   let observer = null;
   let timer = 0;
@@ -628,6 +772,7 @@
       }
     }
     if (scope === doc) want.push(inlineSheet);
+    want.push(guardSheet);
     const current = scope.adoptedStyleSheets;
     if (current.length !== want.length || want.some((s, i) => s !== current[i])) {
       scope.adoptedStyleSheets = want;
@@ -659,6 +804,7 @@
       }
       try { syncScope(scope); } catch { /* ignoré */ }
     }
+    scheduleGuard(500);
   }
 
   function scheduleSync(delay) {
@@ -707,9 +853,11 @@
     baseSheet = baseSheet || newSheet();
     cloakSheet = cloakSheet || newSheet();
     inlineSheet = inlineSheet || newSheet();
+    guardSheet = guardSheet || newSheet();
     renderBase();
     renderCloak();
     renderInline();
+    renderGuard();
     scopes.add(doc);
 
     cloakOn = doc.readyState === 'loading';
@@ -729,6 +877,7 @@
       attributeFilter: ['style', 'media', 'disabled', 'href', 'rel']
     });
     doc.addEventListener('load', onLinkLoad, true);
+    for (const type of INTERACTIONS) doc.addEventListener(type, onInteract, true);
     if (doc.readyState !== 'complete') {
       window.addEventListener('load', () => { domEpoch++; scheduleSync(300); }, { once: true });
     }
@@ -747,6 +896,8 @@
     if (observer) observer.disconnect();
     observer = null;
     doc.removeEventListener('load', onLinkLoad, true);
+    for (const type of INTERACTIONS) doc.removeEventListener(type, onInteract, true);
+    clearTimeout(guardTimer);
     for (const scope of scopes) {
       try {
         scope.adoptedStyleSheets = scope.adoptedStyleSheets.filter((s) => !mine.has(s));
@@ -765,6 +916,7 @@
     computeParams();
     renderBase();
     renderInline();
+    renderGuard();
     sync();
   }
 

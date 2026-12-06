@@ -1,6 +1,6 @@
 # Noctis — Mode sombre & thèmes pour Chrome
 
-Une extension Chrome qui applique un thème à tous les sites : 42 thèmes sombres, doux pour
+Une extension Chrome qui applique un thème à tous les sites : 79 thèmes sombres, doux pour
 les yeux, clairs à lignes de couleur, néon ou Boss Lady.
 
 ## Installation

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Noctis — Mode sombre & thèmes",
   "short_name": "Noctis",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Un mode sombre pour tous les sites, avec une collection de thèmes : sombres, doux pour les yeux, néon ou Boss Lady.",
   "icons": {
     "16": "icons/icon16.png",
